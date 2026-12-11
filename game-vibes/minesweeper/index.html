@@ -1,0 +1,1684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minesweeper</title>
+<meta name="description" content="Clear the minefield on easy, medium, or hard">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background); color: var(--foreground); font-family: ui-monospace, "JetBrainsMono Nerd Font", monospace; }
+  canvas { display: block; }
+  #hud { position: fixed; z-index: 2; left: 10px; right: 10px; top: 8px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; font-size: 16px; pointer-events: none; user-select: none; }
+  #hud button, #hud .themes { pointer-events: auto; }
+  #hud button { font: inherit; color: var(--foreground); background: color-mix(in srgb, var(--background) 82%, var(--foreground)); border: 1px solid color-mix(in srgb, var(--foreground) 22%, transparent); border-radius: 10px; padding: 7px 12px; cursor: pointer; }
+  #hud button:hover { border-color: var(--accent); }
+  #hud button.on:not(.swatch) { background: var(--accent); color: var(--background); border-color: var(--accent); font-weight: 700; }
+  .readouts, .tools, .levels, .themes { display: flex; align-items: center; gap: 8px; }
+  .watch { display: flex; flex-direction: column; align-items: center; min-width: 92px; padding: 2px 10px 4px; border-radius: 999px; border: 2px solid var(--accent); background: color-mix(in srgb, var(--background) 88%, transparent); line-height: 1.05; }
+  .watch.flags { border-color: var(--yellow); }
+  .watch .label, .themes .label { font-size: 10px; letter-spacing: 1.2px; color: color-mix(in srgb, var(--foreground) 62%, var(--background)); }
+  #score, #flags, #best { font-size: 26px; font-variant-numeric: tabular-nums; }
+  #flags.zero { color: var(--green); }
+  #flags.over { color: var(--red); }
+  #score.tick { color: var(--accent); }
+  .glyph { width: 15px; height: 15px; fill: currentColor; vertical-align: -2px; margin-right: 4px; }
+  #mode-question { min-width: 44px; font-size: 22px; font-weight: 800; padding-left: 10px; padding-right: 10px; }
+  #mode-flag .glyph { color: #ff2a2a; }
+  #tool-hint { font-size: 13px; max-width: 150px; line-height: 1.25; color: var(--accent); }
+  .swatch { width: 28px; height: 28px; padding: 0; border-radius: 8px; }
+  .swatch.on { outline: 2px solid var(--foreground); outline-offset: 2px; }
+  .screen { position: fixed; z-index: 3; inset: 0; display: none; place-items: center; text-align: center; pointer-events: none; background: color-mix(in srgb, var(--background) 45%, transparent); }
+  .screen.show { display: grid; }
+  .screen > div { padding: 24px 36px; border-radius: 14px; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 14%, transparent); }
+  .screen button, .screen [data-click] { pointer-events: auto; }
+  .screen h1 { margin: 0 0 12px; font-size: 56px; letter-spacing: 4px; color: var(--accent); }
+  #title h1 { font-size: 42px; letter-spacing: 2px; }
+  .screen p { margin: 8px 0; font-size: 18px; }
+  .choices { display: flex; gap: 10px; justify-content: center; margin: 14px 0 6px; }
+  .choices button, .choice { cursor: pointer; font: inherit; color: var(--foreground); background: color-mix(in srgb, var(--accent) 16%, var(--background)); border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent); border-radius: 12px; padding: 10px 14px; min-width: 108px; }
+  .choices button span { display: block; margin-top: 4px; font-size: 13px; color: color-mix(in srgb, var(--foreground) 70%, var(--background)); }
+  .choices button.on, .choices button:hover, .choice:hover { background: color-mix(in srgb, var(--accent) 34%, var(--background)); }
+  .key { color: var(--accent); }
+  .dim { color: color-mix(in srgb, var(--foreground) 55%, var(--background)); }
+  #help table { margin: 12px auto; border-spacing: 16px 6px; font-size: 16px; text-align: left; }
+  #help td:first-child { white-space: nowrap; vertical-align: top; }
+</style>
+<!-- three.js 0.180 and its bloom passes, as one global THREE. Game Vibes keeps
+     three.min.js beside the games, since a page opened from a file can load a
+     script next to it but not a module. -->
+<script src="../three.min.js"></script>
+</head>
+<body>
+<div id="hud">
+  <div class="readouts">
+    <span class="watch"><span class="label">TIME</span><span id="score">0:00</span></span>
+    <span class="watch flags"><span class="label">FLAGS LEFT</span><span id="flags">10</span></span>
+  </div>
+  <div class="tools">
+    <button type="button" id="mode-dig" class="on">Dig</button>
+    <button type="button" id="mode-flag"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V3h2l.2 2H19l-3 4.5L19 14H8v7H6z"/></svg>Flag</button>
+    <button type="button" id="mode-question" title="Mark a tile you are unsure about">?</button>
+    <span id="tool-hint"></span>
+  </div>
+  <div class="levels">
+    <button type="button" data-level="easy">Easy</button>
+    <button type="button" data-level="medium">Medium</button>
+    <button type="button" data-level="hard">Hard</button>
+  </div>
+  <div id="themes" class="themes"><span class="label">THEME</span></div>
+  <div class="readouts">
+    <span class="watch best"><span class="label" id="best-name">BEST</span><span id="best">—</span></span>
+    <button type="button" id="fresh">New</button>
+  </div>
+</div>
+
+<div id="title" class="screen show"><div>
+  <h1>MINESWEEPER</h1>
+  <p>Open every safe tile. A number is how many mines touch it. The first dig is a clear pocket.</p>
+  <div class="choices">
+    <button type="button" data-start="easy">Easy<span>9×9 · 10 mines</span></button>
+    <button type="button" data-start="medium">Medium<span>16×16 · 40 mines</span></button>
+    <button type="button" data-start="hard">Hard<span>30×16 · 99 mines</span></button>
+  </div>
+  <p>Left click opens. Right click, or a two-finger click, places a flag. F selects Flag, D selects Dig.</p>
+  <p class="dim">Esc pauses · the ? key, on this screen, opens help</p>
+</div></div>
+
+<div id="paused" class="screen"><div>
+  <h1>PAUSED</h1>
+  <p><button type="button" id="resume" class="choice">Resume</button></p>
+  <p>Or press <span class="key">Esc</span></p>
+  <p class="leave">Press <span class="key">Q</span> to go back to Game Vibes</p>
+  <p class="leave"><button type="button" id="leave" class="choice">Back to Game Vibes</button></p>
+</div></div>
+
+<div id="over" class="screen"><div>
+  <h1 id="over-title">GAME OVER</h1>
+  <p id="over-detail"></p>
+  <p id="over-best" class="key"></p>
+  <p>Click New, or choose a field, to play again.</p>
+</div></div>
+
+<div id="help" class="screen"><div>
+  <h1>CONTROLS</h1>
+  <table>
+    <tr><td class="key">Left click</td><td>Open a tile. On a number, open the neighbors when the flags around it match.</td></tr>
+    <tr><td class="key">Right click</td><td>Place or remove a flag. A two-finger click does the same. Only a flag counts toward the mine total.</td></tr>
+    <tr><td class="key">Middle click</td><td>Chord: open every unflagged neighbor of a number whose flags already match.</td></tr>
+    <tr><td class="key">Dig Flag ?</td><td>Arm the left click. Click the armed button again to dig.</td></tr>
+    <tr><td class="key">F</td><td>Select Flag. Pressing it again stays on Flag.</td></tr>
+    <tr><td class="key">D</td><td>Select Dig. Pressing it again stays on Dig.</td></tr>
+    <tr><td class="key">Easy Medium Hard</td><td>Start a new field of that size</td></tr>
+    <tr><td class="key">Themes</td><td>Recolor the board</td></tr>
+    <tr><td class="key">New</td><td>Fresh field, same size</td></tr>
+    <tr><td class="key">Esc / P</td><td>Pause and resume</td></tr>
+    <tr><td class="key">Q</td><td>Back to Game Vibes, from the pause screen</td></tr>
+    <tr><td class="key">M</td><td>Sound on or off</td></tr>
+  </table>
+  <p class="dim">Press any key to close</p>
+</div></div>
+
+<script type="module">
+
+// =============================================================================
+// SETTINGS — change these.
+// NAME namespaces saved data. PALETTE is the desktop's theme, which Game Vibes hands the game
+// as it opens; the colours written here only stand in without one, so leave them and take
+// every colour in the game from PALETTE.
+// =============================================================================
+const NAME = 'minesweeper';
+const PALETTE = themed({
+  mode: 'dark',
+  background: '#1a1b26', foreground: '#a9b1d6', accent: '#7aa2f7', muted: '#414868',
+  red: '#f7768e', green: '#9ece6a', yellow: '#e0af68', blue: '#7aa2f7', magenta: '#ad8ee6', cyan: '#449dab', orange: '#eb927b',
+});
+const BEST_IS = 'lower';                  // time to clear the field: only a win can set it
+const formatScore = value => {
+  const total = Math.max(0, Math.floor(Number(value) || 0));
+  return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
+};
+const KEY_REPEAT = false;                 // play is mouse only; the frame still pauses on Esc
+
+// =============================================================================
+// THE FRAME, PART ONE: what the game builds on. Keep it; change only ACTIONS, the camera,
+// the lights and the fog. The game may use: renderer, scene, camera, sun, fitCamera, saved,
+// FIXED_SEED, random, isHeld, wasPressed, pointer, wasClicked, pick, pickPlane, sound, noise,
+// score, best, state, shake, $. Names starting with _ are the frame's alone.
+// =============================================================================
+
+// omarchy-games-vibes-launch opens the game as index.html#palette=<the current theme as JSON>, and
+// `omarchy agent look page --theme` does the same for another theme. #seed=1 replays the same round.
+function launchParam(name) {
+  return new URLSearchParams(location.hash.slice(1)).get(name);
+}
+
+function themed(fallback) {
+  let current = {};
+  try { current = JSON.parse(launchParam('palette') ?? '{}'); } catch {}
+  const palette = { ...fallback };
+  for (const key of Object.keys(fallback)) {
+    const value = current[key];
+    if (key === 'mode' ? value === 'light' || value === 'dark' : /^#[0-9a-f]{6}$/i.test(value ?? '')) palette[key] = value;
+  }
+  return palette;
+}
+
+for (const [key, value] of Object.entries(PALETTE)) document.documentElement.style.setProperty(`--${key}`, value);
+
+// Saved data. Storage can fail or hold junk; the game must still run.
+const saved = {
+  get(key, fallback) { try { const v = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:${key}`)); return v ?? fallback; } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`omarchy-game:${NAME}:${key}`, JSON.stringify(value)); } catch {} },
+  remove(key) { try { localStorage.removeItem(`omarchy-game:${NAME}:${key}`); } catch {} },
+};
+
+// Seeded randomness, so #seed=1 plays the same round on every run.
+const FIXED_SEED = launchParam('seed') !== null;
+let _seed = Number(launchParam('seed') ?? Date.now()) >>> 0;
+function random() {
+  _seed = (_seed + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(_seed ^ (_seed >>> 15), _seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Without WebGL nothing can draw, so say so in the window rather than show a title screen that never starts.
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (error) {
+  for (const screen of document.querySelectorAll('.screen, #hud')) screen.remove();
+  document.body.insertAdjacentHTML('beforeend', '<div class="screen show"><div><h1>NO 3D</h1><p>This game needs WebGL, and the browser could not start it on this computer.</p><p class="dim"></p></div></div>');
+  document.querySelector('.screen .dim').textContent = error.message;
+  throw error;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(PALETTE.background);
+scene.fog = new THREE.Fog(PALETTE.background, 50, 180);
+
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200);
+
+// Lit this way, a MeshStandardMaterial shows close to its PALETTE colour in dark and light themes alike.
+const _light = PALETTE.mode === 'light';
+scene.add(new THREE.HemisphereLight('#ffffff', PALETTE.background, _light ? 0.7 : 0.9));
+const sun = new THREE.DirectionalLight('#ffffff', _light ? 1.2 : 1.5);
+sun.position.set(6, 15, 8);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 28, bottom: -28, near: 0.5, far: 80 });
+sun.shadow.bias = -0.0008;
+sun.shadow.camera.updateProjectionMatrix();
+scene.add(sun);
+
+// The field lives here so it can pitch toward the camera instead of lying flat.
+const board = new THREE.Group();
+scene.add(board);
+
+// Aim the camera at a width × depth area around target, tilted up from the horizontal, and back it
+// off until all four corners of the area are inside the window with a margin. pitch rotates that
+// area toward the camera about X (the far edge rises). Call it from resized().
+function fitCamera(width, depth, { tilt = 0.9, target = [0, 0, 0], margin = 0.9, pitch = 0 } = {}) {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch);
+  const center = new THREE.Vector3(target[0], target[1], target[2]).applyQuaternion(q);
+  const lift = new THREE.Vector3(0, 0.45, 0).applyQuaternion(q);
+  const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]].flatMap(([x, z]) => {
+    const base = new THREE.Vector3(target[0] + x * width / 2, target[1], target[2] + z * depth / 2).applyQuaternion(q);
+    return [base, base.clone().add(lift)];
+  });
+  const place = distance => {
+    camera.position.set(center.x, center.y + distance * Math.sin(tilt), center.z + distance * Math.cos(tilt));
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+  };
+  const fits = () => corners.every(corner => {
+    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) return false;   // behind the camera
+    const p = corner.clone().project(camera);
+    return Math.abs(p.x) <= margin && Math.abs(p.y) <= margin;
+  });
+  let near = 0.5, far = 1000;
+  for (let i = 0; i < 40; i++) {
+    const distance = (near + far) / 2;
+    place(distance);
+    if (fits()) far = distance; else near = distance;
+  }
+  place(far);
+}
+
+// Same viewing direction as fitCamera, but frame these world-space points inside
+// bounds { x, top, bottom } in NDC, so the HUD can take the top of the window.
+function fitPoints(points, tilt, bounds) {
+  const center = new THREE.Vector3();
+  for (const p of points) center.add(p);
+  center.multiplyScalar(1 / points.length);
+  const place = distance => {
+    camera.position.set(center.x, center.y + distance * Math.sin(tilt), center.z + distance * Math.cos(tilt));
+    camera.lookAt(center);
+    camera.updateMatrixWorld();
+  };
+  const fits = () => points.every(corner => {
+    if (corner.clone().applyMatrix4(camera.matrixWorldInverse).z >= -0.4) return false;
+    const p = corner.clone().project(camera);
+    return Math.abs(p.x) <= bounds.x && p.y <= bounds.top && p.y >= bounds.bottom;
+  });
+  let near = 0.5, far = 1000;
+  for (let i = 0; i < 48; i++) {
+    const distance = (near + far) / 2;
+    place(distance);
+    if (fits()) far = distance; else near = distance;
+  }
+  place(far * 1.04);
+  return center;
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  if (typeof resized === 'function') resized();
+});
+
+// Keys. isHeld() is what is down now. wasPressed() is what went down since it was last asked: once per
+// frame for the screens, and once per simulation step inside update(), so a press is never lost or doubled.
+const ACTIONS = {
+  left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
+  action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
+  dig: ['KeyD'], flag: ['KeyF'],
+};
+const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
+let _inStep = false;
+const isHeld = action => ACTIONS[action].some(code => _held.has(code));
+const wasPressed = action => ACTIONS[action].some(code => (_inStep ? _stepPressed : _pressed).has(code));
+addEventListener('keydown', event => {
+  if (Object.values(ACTIONS).flat().includes(event.code)) event.preventDefault();
+  const moving = ['left', 'right', 'up', 'down'].some(action => ACTIONS[action].includes(event.code));
+  if (!event.repeat || (KEY_REPEAT && moving)) { _pressed.add(event.code); _stepPressed.add(event.code); }
+  _held.add(event.code);
+  _unlockSound();
+});
+addEventListener('keyup', event => _held.delete(event.code));
+addEventListener('blur', () => _held.clear());
+
+// The mouse, for games that want it. pointer.x/y run -1..1 across the window; wasClicked(button) works
+// like wasPressed (0 left, 1 middle, 2 right); pick(objects) is the nearest hit under the pointer, or null.
+const pointer = new THREE.Vector2(), _clicks = new Set(), _stepClicks = new Set(), _raycaster = new THREE.Raycaster();
+const wasClicked = (button = 0) => (_inStep ? _stepClicks : _clicks).has(button);
+renderer.domElement.addEventListener('pointermove', event => pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1));
+renderer.domElement.addEventListener('pointerdown', event => { _clicks.add(event.button); _stepClicks.add(event.button); _unlockSound(); });
+// A two-finger trackpad click opens the context menu and often never sends button 2.
+// Drop a primary click from that same gesture so it places a flag instead of digging.
+renderer.domElement.addEventListener('contextmenu', event => {
+  event.preventDefault();
+  if (_clicks.has(2) || _stepClicks.has(2)) return;
+  pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1);
+  _clicks.delete(0);
+  _stepClicks.delete(0);
+  _clicks.add(2);
+  _stepClicks.add(2);
+  _unlockSound();
+});
+document.addEventListener('mousedown', event => { if (event.target.closest('button')) event.preventDefault(); });  // a clicked button must not keep focus for Space
+function pick(objects) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.intersectObjects(objects, true)[0] ?? null;
+}
+function pickPlane(y = 0) {
+  _raycaster.setFromCamera(pointer, camera);
+  return _raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), new THREE.Vector3());
+}
+
+// Sound, synthesized so the game stays one file. Browsers allow it only after a key press or click.
+let _audio = null, _muted = saved.get('muted', false);
+function _unlockSound() {
+  try { _audio ??= new AudioContext(); _audio.resume(); } catch {}
+}
+function sound(freq = 440, seconds = 0.1, type = 'square', slideTo = freq, volume = 0.15) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, osc = _audio.createOscillator(), gain = _audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(1, slideTo), t + seconds);
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  osc.connect(gain).connect(_audio.destination);
+  osc.start(t);
+  osc.stop(t + seconds);
+}
+// Noise for knocks, thuds, explosions and mechanical clicks: lower `tone` sounds duller.
+function noise(seconds = 0.15, volume = 0.2, tone = 2000) {
+  if (_muted || _audio?.state !== 'running') return;
+  const t = _audio.currentTime, buffer = _audio.createBuffer(1, Math.ceil(_audio.sampleRate * seconds), _audio.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  const source = _audio.createBufferSource(), filter = _audio.createBiquadFilter(), gain = _audio.createGain();
+  source.buffer = buffer;
+  filter.type = 'lowpass';
+  filter.frequency.value = tone;
+  gain.gain.setValueAtTime(volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + seconds);
+  source.connect(filter).connect(gain).connect(_audio.destination);
+  source.start(t);
+}
+
+const $ = id => document.getElementById(id);
+let state = 'title', score = 0, best = saved.get('best', null), shake = 0;
+let _helpFrom = 'title';
+
+// =============================================================================
+// THE GAME — replace this whole section with your game, keeping its shape:
+//   build()            once, at load: meshes, materials, lights, anything reused
+//   reset()            before every round: put everything back to the start
+//   update(dt)         every fixed step while playing: input, movement, rules
+//   draw(dt, alpha)    optional, every frame in every state: animation and effects that change no rules
+//   resized()          optional, at load and when the window changes: fit the camera
+//   screenInput(code)  optional, keys on the title and end screens; return true to keep a key from starting
+//   score              what the HUD shows; set it as the game goes
+//   random()           use instead of Math.random(), so #seed=1 plays the same round every time
+//   endRound(won, { title, detail })   call when the round is lost (false) or won (true)
+// =============================================================================
+// Classic minesweeper, played with the mouse. Dig, Flag, and ? are buttons: a click
+// uses the armed tool, and Flag or ? stays armed until that button is clicked again.
+// The first dig is never a mine and opens a clearing. Esc still pauses; that path
+// back to Game Vibes belongs to the frame.
+const MAX = 30 * 16;
+const LEVELS = {
+  easy: { cols: 9, rows: 9, mines: 10, label: 'Easy' },
+  medium: { cols: 16, rows: 16, mines: 40, label: 'Medium' },
+  hard: { cols: 30, rows: 16, mines: 99, label: 'Hard' },
+};
+const NEI = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+const SEGS = [
+  [0, 1, 1, 0, 0, 0, 0],
+  [1, 1, 0, 1, 1, 0, 1],
+  [1, 1, 1, 1, 0, 0, 1],
+  [0, 1, 1, 0, 0, 1, 1],
+  [1, 0, 1, 1, 0, 1, 1],
+  [1, 0, 1, 1, 1, 1, 1],
+  [1, 1, 1, 0, 0, 0, 0],
+  [1, 1, 1, 1, 1, 1, 1],
+];
+
+function ink(hex, toward, t) { return new THREE.Color(hex).lerp(new THREE.Color(toward), t); }
+function hexOf(color) { return '#' + color.getHexString(); }
+function hash01(n) {
+  let x = (n | 0) >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
+  x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+const THEMES = [
+  { id: 'meadow', name: 'Meadow',
+    felt: p => ink(p.green, p.background, 0.62),
+    plinth: p => ink(p.orange, '#000000', p.mode === 'light' ? 0.28 : 0.46),
+    border: p => ink(p.orange, '#ffffff', p.mode === 'light' ? 0.06 : 0.2),
+    hidden: p => ink(p.green, '#ffffff', p.mode === 'light' ? 0.22 : 0.16),
+    revealed: p => ink(p.background, '#ffffff', p.mode === 'light' ? 0.08 : 0.14) },
+  { id: 'arcade', name: 'Arcade',
+    felt: p => ink(p.blue, p.background, 0.48),
+    plinth: p => ink(p.magenta, '#000000', 0.4),
+    border: p => ink(p.magenta, '#ffffff', 0.24),
+    hidden: p => ink(p.cyan, '#ffffff', 0.2),
+    revealed: p => ink(p.background, p.blue, 0.24) },
+  { id: 'ember', name: 'Ember',
+    felt: p => ink(p.red, p.background, 0.58),
+    plinth: p => ink(p.red, '#000000', 0.46),
+    border: p => ink(p.red, '#ffffff', p.mode === 'light' ? 0.04 : 0.16),
+    hidden: p => ink(p.yellow, '#ffffff', 0.1),
+    revealed: p => ink(p.background, p.orange, 0.16) },
+  { id: 'candy', name: 'Candy',
+    felt: p => ink(p.magenta, p.background, 0.5),
+    plinth: p => ink(p.cyan, '#000000', 0.38),
+    border: p => ink(p.cyan, '#ffffff', 0.18),
+    hidden: p => ink(p.yellow, '#ffffff', 0.22),
+    revealed: p => ink(p.background, p.cyan, 0.18) },
+  { id: 'tide', name: 'Tide',
+    felt: p => ink(p.blue, p.background, 0.42),
+    plinth: p => ink(p.blue, '#000000', 0.48),
+    border: p => ink(p.blue, '#ffffff', p.mode === 'light' ? 0.1 : 0.28),
+    hidden: p => ink(p.cyan, '#ffffff', 0.24),
+    revealed: p => ink(p.background, p.cyan, 0.14) },
+];
+
+let difficulty = 'easy', themeId = 'meadow', tool = 'dig';
+let bests = { easy: null, medium: null, hard: null };
+if (!FIXED_SEED) {
+  const storedDiff = saved.get('difficulty', null);
+  if (LEVELS[storedDiff]) difficulty = storedDiff;
+  const storedTheme = saved.get('theme', null);
+  if (THEMES.some(theme => theme.id === storedTheme)) themeId = storedTheme;
+  const storedBests = saved.get('bests', null);
+  if (storedBests && typeof storedBests === 'object') {
+    for (const key of Object.keys(LEVELS)) {
+      const value = storedBests[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) bests[key] = value;
+    }
+  }
+}
+best = bests[difficulty];
+
+let cols = LEVELS[difficulty].cols, rows = LEVELS[difficulty].rows;
+let mineCount = LEVELS[difficulty].mines, cells = cols * rows;
+let mines = new Set(), laid = false, timerOn = false, elapsed = 0, showMines = false;
+let booted = false, roundDirty = false, pointerLive = false, hovered = -1, lastHover = -1;
+let animTime = 0, tileBase = 0.3, slabHeight = 0.1, capHeight = 0.2;
+const revealed = new Uint8Array(MAX), flags = new Uint8Array(MAX), questions = new Uint8Array(MAX);
+const numbers = new Uint8Array(MAX), lift = new Float32Array(MAX);
+const explosionAt = new Float32Array(MAX), flagAt = new Float32Array(MAX);
+const openedAt = new Float32Array(MAX), pressAt = new Float32Array(MAX);
+explosionAt.fill(-1); flagAt.fill(-1); openedAt.fill(-1); pressAt.fill(-1);
+const capColor = Array.from({ length: MAX }, () => new THREE.Color());
+let bursts = [], tune = [];
+let composer = null;
+
+let pickMesh, slabMesh, capMesh, digitMesh, flagPole, flagCloth, flagBall, mineMesh;
+let questionDisc, questionFace, crossA, crossB, plinth, rim, felt, mat, rivets;
+let flashLight, sparkGeo, dustGeo, dustBase, rings;
+const instanced = [];
+const sparkPool = [];
+const SPARKS = 420;
+const _o = new THREE.Object3D();
+const flagTint = new THREE.Color();
+// Pennants stay this red on every board theme. A theme red can be pink, orange, or pale.
+const FLAG_RED = new THREE.Color().setHSL(0, 1, 0.5);
+let feltCanvas, feltTex, questionCanvas, questionTex;
+
+function themeNow() { return THEMES.find(theme => theme.id === themeId) || THEMES[0]; }
+function cellXZ(i) {
+  const c = i % cols, r = (i / cols) | 0;
+  return [(c - (cols - 1) / 2), (r - (rows - 1) / 2)];
+}
+function neighbors(i) {
+  const c = i % cols, r = (i / cols) | 0, out = [];
+  for (const [dc, dr] of NEI) {
+    const nc = c + dc, nr = r + dr;
+    if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+    out.push(nr * cols + nc);
+  }
+  return out;
+}
+function dist2(a, b) {
+  const dc = (a % cols) - (b % cols), dr = ((a / cols) | 0) - ((b / cols) | 0);
+  return dc * dc + dr * dr;
+}
+function flagsPlaced() {
+  let n = 0;
+  for (let i = 0; i < cells; i++) n += flags[i];
+  return n;
+}
+function countRevealed() {
+  let n = 0;
+  for (let i = 0; i < cells; i++) n += revealed[i];
+  return n;
+}
+
+function roundedRect(w, h, r) {
+  const shape = new THREE.Shape();
+  const x = -w / 2, y = -h / 2;
+  r = Math.min(r, w / 2, h / 2);
+  shape.moveTo(x + r, y);
+  shape.lineTo(x + w - r, y);
+  shape.quadraticCurveTo(x + w, y, x + w, y + r);
+  shape.lineTo(x + w, y + h - r);
+  shape.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  shape.lineTo(x + r, y + h);
+  shape.quadraticCurveTo(x, y + h, x, y + h - r);
+  shape.lineTo(x, y + r);
+  shape.quadraticCurveTo(x, y, x + r, y);
+  return shape;
+}
+// Clockwise, so it can be a hole in a counter-clockwise roundedRect.
+function roundedHole(w, h, r) {
+  const path = new THREE.Path();
+  const x = -w / 2, y = -h / 2;
+  r = Math.min(r, w / 2 - 0.02, h / 2 - 0.02);
+  path.moveTo(x + r, y);
+  path.quadraticCurveTo(x, y, x, y + r);
+  path.lineTo(x, y + h - r);
+  path.quadraticCurveTo(x, y + h, x + r, y + h);
+  path.lineTo(x + w - r, y + h);
+  path.quadraticCurveTo(x + w, y + h, x + w, y + h - r);
+  path.lineTo(x + w, y + r);
+  path.quadraticCurveTo(x + w, y, x + w - r, y);
+  return path;
+}
+function makePrism(w, d, height, radius) {
+  const geo = new THREE.ExtrudeGeometry(roundedRect(w, d, radius), {
+    depth: height,
+    bevelEnabled: true,
+    bevelThickness: Math.min(0.045, height * 0.32),
+    bevelSize: Math.min(0.04, radius * 0.45),
+    bevelSegments: 2,
+    curveSegments: 3,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeBoundingBox();
+  geo.translate(0, -geo.boundingBox.min.y, 0);
+  geo.computeBoundingBox();
+  return geo;
+}
+// A raised ring around the tiles. The walls stand in front of the edge caps, so a
+// pitched camera cannot draw those caps past the border.
+function makeFrame(outerW, outerD, innerW, innerD, height) {
+  const shape = roundedRect(outerW, outerD, 0.46);
+  shape.holes.push(roundedHole(innerW, innerD, 0.16));
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.08, height),
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.028,
+    bevelSegments: 1,
+    curveSegments: 3,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeBoundingBox();
+  geo.translate(0, -geo.boundingBox.min.y, 0);
+  geo.computeBoundingBox();
+  return geo;
+}
+function mergeGeometries(geos) {
+  const parts = geos.map(geo => (geo.index ? geo.toNonIndexed() : geo));
+  let count = 0;
+  for (const geo of parts) count += geo.getAttribute('position').array.length;
+  const position = new Float32Array(count), normal = new Float32Array(count);
+  let offset = 0;
+  for (const geo of parts) {
+    const pos = geo.getAttribute('position'), nor = geo.getAttribute('normal');
+    position.set(pos.array, offset);
+    if (nor) normal.set(nor.array, offset);
+    offset += pos.array.length;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  return geo;
+}
+function mineGeometry() {
+  const parts = [new THREE.SphereGeometry(0.18, 18, 14)];
+  const dirs = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1], [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1], [1, 0, 1], [-1, 0, 1]];
+  for (const [x, y, z] of dirs) {
+    const cone = new THREE.ConeGeometry(0.048, 0.16, 6);
+    cone.translate(0, 0.24, 0);
+    cone.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x, y, z).normalize()));
+    parts.push(cone);
+  }
+  const geo = mergeGeometries(parts);
+  for (const part of parts) part.dispose();
+  return geo;
+}
+// The pin rises 20° off the tile, toward the top of the board (local -z), not toward the camera.
+const FLAG_LEAN = 20 * Math.PI / 180;
+const FLAG_BASE = new THREE.Vector3(-0.2, 0.015, 0.34);
+const FLAG_LEN = 0.74;
+function flagBasis() {
+  const along = new THREE.Vector3(0, Math.sin(FLAG_LEAN), -Math.cos(FLAG_LEAN));
+  const side = new THREE.Vector3(1, 0, 0);
+  const out = new THREE.Vector3().crossVectors(side, along);
+  return new THREE.Matrix4().makeBasis(side, along, out);
+}
+function pennantGeometry() {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.08);
+  shape.lineTo(0.56, 0.28);
+  shape.lineTo(0, 0.52);
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.01, bevelSegments: 1 });
+  geo.translate(0.02, 0.16, -0.02);
+  geo.applyMatrix4(flagBasis());
+  geo.translate(FLAG_BASE.x, FLAG_BASE.y, FLAG_BASE.z);
+  return geo;
+}
+function roundFill(g, x, y, w, h, radius) {
+  g.beginPath();
+  g.moveTo(x + radius, y);
+  g.arcTo(x + w, y, x + w, y + h, radius);
+  g.arcTo(x + w, y + h, x, y + h, radius);
+  g.arcTo(x, y + h, x, y, radius);
+  g.arcTo(x, y, x + w, y, radius);
+  g.closePath();
+  g.fill();
+}
+function numberCss(n) {
+  const src = [PALETTE.blue, PALETTE.green, PALETTE.red, PALETTE.magenta, PALETTE.orange, PALETTE.cyan, PALETTE.foreground, PALETTE.yellow][n - 1];
+  const color = new THREE.Color(src);
+  color.lerp(new THREE.Color(PALETTE.mode === 'light' ? '#000000' : '#ffffff'), PALETTE.mode === 'light' ? 0.42 : 0.22);
+  return hexOf(color);
+}
+function drawDigit(g, n, color) {
+  g.clearRect(0, 0, 128, 128);
+  g.fillStyle = color;
+  const horiz = [[37, 16, 54, 14], [37, 57, 54, 14], [37, 98, 54, 14]];
+  const vert = [[26, 26, 14, 36], [86, 26, 14, 36], [26, 68, 14, 36], [86, 68, 14, 36]];
+  const on = SEGS[n - 1];
+  const boxes = [horiz[0], vert[1], vert[3], horiz[2], vert[2], vert[0], horiz[1]];
+  for (let s = 0; s < 7; s++) if (on[s]) {
+    const [x, y, w, h] = boxes[s];
+    roundFill(g, x, y, w, h, 4);
+  }
+}
+function drawQuestionMark(g, color) {
+  g.clearRect(0, 0, 128, 128);
+  g.strokeStyle = color;
+  g.fillStyle = color;
+  g.lineWidth = 18;
+  g.lineCap = 'round';
+  g.beginPath();
+  g.arc(64, 46, 24, Math.PI * 1.15, Math.PI * 0.2, false);
+  g.lineTo(64, 78);
+  g.stroke();
+  g.beginPath();
+  g.arc(64, 100, 7, 0, Math.PI * 2);
+  g.fill();
+}
+
+function stamp(mesh, i, x, y, z, s = 1, rx = 0, ry = 0, rz = 0) {
+  if (s <= 0.001) {
+    _o.position.set(0, -20, 0);
+    _o.rotation.set(0, 0, 0);
+    _o.scale.setScalar(0.0001);
+  } else {
+    _o.position.set(x, y, z);
+    _o.rotation.set(rx, ry, rz);
+    _o.scale.setScalar(s);
+  }
+  _o.updateMatrix();
+  mesh.setMatrixAt(i, _o.matrix);
+}
+function makeInstances(geo, material) {
+  const mesh = new THREE.InstancedMesh(geo, material, MAX);
+  mesh.count = cells;
+  mesh.frustumCulled = false;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  board.add(mesh);
+  instanced.push(mesh);
+  return mesh;
+}
+
+function paintFelt(color) {
+  const g = feltCanvas.getContext('2d');
+  g.fillStyle = hexOf(color);
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const x = Math.floor(hash01(i * 3 + 1) * 256);
+    const y = Math.floor(hash01(i * 3 + 2) * 256);
+    g.fillStyle = `rgba(255,255,255,${0.025 + hash01(i * 3 + 3) * 0.07})`;
+    g.fillRect(x, y, 2, 2);
+  }
+  for (let i = 0; i < 500; i++) {
+    const x = Math.floor(hash01(i * 5 + 8) * 256);
+    const y = Math.floor(hash01(i * 5 + 9) * 256);
+    g.fillStyle = 'rgba(0,0,0,0.05)';
+    g.fillRect(x, y, 2, 2);
+  }
+  feltTex.needsUpdate = true;
+  feltTex.wrapS = feltTex.wrapT = THREE.RepeatWrapping;
+  feltTex.repeat.set(Math.max(cols / 3, 1), Math.max(rows / 3, 1));
+  feltTex.colorSpace = THREE.SRGBColorSpace;
+}
+function paintMarks() {
+  for (let n = 1; n <= 8; n++) {
+    const canvas = digitMesh[n - 1].material.map.image;
+    drawDigit(canvas.getContext('2d'), n, numberCss(n));
+    digitMesh[n - 1].material.map.needsUpdate = true;
+  }
+  drawQuestionMark(questionCanvas.getContext('2d'), hexOf(ink(PALETTE.yellow, PALETTE.mode === 'light' ? '#000000' : '#ffffff', PALETTE.mode === 'light' ? 0.2 : 0.12)));
+  questionTex.needsUpdate = true;
+}
+
+function applyTheme() {
+  const theme = themeNow();
+  const hidden = theme.hidden(PALETTE);
+  const revealed = theme.revealed(PALETTE);
+  const plinthColor = theme.plinth(PALETTE);
+  const borderColor = theme.border(PALETTE);
+  const feltColor = theme.felt(PALETTE);
+  plinth.material.color.copy(plinthColor);
+  plinth.material.emissive.copy(plinthColor);
+  plinth.material.emissiveIntensity = PALETTE.mode === 'dark' ? 0.05 : 0;
+  rim.material.color.copy(borderColor);
+  rim.material.emissive.copy(borderColor);
+  rim.material.emissiveIntensity = PALETTE.mode === 'dark' ? 0.2 : 0.03;
+  mat.material.color.copy(ink(hexOf(borderColor), PALETTE.background, 0.45));
+  paintFelt(feltColor);
+  slabMesh.material.color.copy(revealed);
+  capMesh.material.color.set('#ffffff');
+  capMesh.material.emissive.copy(hidden);
+  capMesh.material.emissiveIntensity = PALETTE.mode === 'dark' ? (themeId === 'arcade' ? 0.22 : 0.07) : 0;
+  for (let i = 0; i < cells; i++) {
+    const tint = hidden.clone();
+    const c = i % cols, r = (i / cols) | 0;
+    if ((c + r) % 2) tint.lerp(new THREE.Color(PALETTE.foreground), PALETTE.mode === 'light' ? 0.08 : 0.12);
+    capColor[i].copy(tint);
+    capMesh.setColorAt(i, tint);
+  }
+  if (capMesh.instanceColor) capMesh.instanceColor.needsUpdate = true;
+  lastHover = -1;
+  flagTint.copy(FLAG_RED);
+  flagCloth.material.color.set('#ffffff');
+  flagPole.material.color.copy(ink(PALETTE.foreground, PALETTE.background, 0.25));
+  flagBall.material.color.copy(ink(PALETTE.yellow, '#ffffff', 0.12));
+  flagBall.material.emissive.copy(flagBall.material.color);
+  flagBall.material.emissiveIntensity = PALETTE.mode === 'dark' ? 0.35 : 0.05;
+  mineMesh.material.color.copy(ink(PALETTE.foreground, '#000000', 0.62));
+  mineMesh.material.emissive.set(PALETTE.red);
+  questionDisc.material.color.copy(ink(PALETTE.yellow, PALETTE.background, 0.25));
+  questionDisc.material.emissive.copy(questionDisc.material.color);
+  questionDisc.material.emissiveIntensity = PALETTE.mode === 'dark' ? 0.2 : 0;
+  const mark = ink('#000000', PALETTE.foreground, 0.12);
+  crossA.material.color.copy(mark);
+  crossB.material.color.copy(mark);
+  for (const rivet of rivets) {
+    rivet.material.color.copy(ink(PALETTE.yellow, PALETTE.foreground, 0.28));
+    rivet.material.emissive.copy(rivet.material.color);
+    rivet.material.emissiveIntensity = PALETTE.mode === 'dark' ? 0.25 : 0.04;
+  }
+  paintMarks();
+  for (const button of document.querySelectorAll('#themes button')) {
+    const swatch = THEMES.find(item => item.id === button.dataset.theme);
+    button.style.background = hexOf(swatch.hidden(PALETTE));
+    button.style.boxShadow = `inset 0 0 0 3px ${hexOf(swatch.border(PALETTE))}`;
+    button.classList.toggle('on', swatch.id === themeId);
+  }
+}
+function rebuildPlinth() {
+  // Tiles sit in a tray. The rim is as tall as the caps and stands in front of them,
+  // so the near row cannot project past the border when the field pitches toward the camera.
+  const wall = 0.64;
+  const pad = 0.24;
+  const innerW = cols + pad;
+  const innerD = rows + pad;
+  const outerW = innerW + wall * 2;
+  const outerD = innerD + wall * 2;
+  const geo = makePrism(outerW + 0.2, outerD + 0.2, 0.5, 0.48);
+  plinth.geometry.dispose();
+  plinth.geometry = geo;
+  plinth.position.set(0, 0, 0);
+  const baseTop = geo.boundingBox.max.y;
+  tileBase = baseTop + 0.03;
+  const frameTop = tileBase + slabHeight + capHeight;
+  const frame = makeFrame(outerW, outerD, innerW, innerD, Math.max(0.12, frameTop - baseTop - 0.06));
+  rim.geometry.dispose();
+  rim.geometry = frame;
+  rim.position.set(0, baseTop - 0.01, 0);
+  mat.position.set(0, baseTop + 0.012, 0);
+  mat.scale.set(innerW - 0.08, innerD - 0.08, 1);
+  felt.position.set(0, baseTop + 0.022, 0);
+  felt.scale.set(Math.max(innerW - 0.2, 1), Math.max(innerD - 0.2, 1), 1);
+  const y = baseTop + frame.boundingBox.max.y + 0.02;
+  const hx = outerW / 2 - 0.08;
+  const hz = outerD / 2 - 0.08;
+  [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]].forEach(([x, z], index) => rivets[index].position.set(x, y, z));
+}
+
+function popIn(at) {
+  if (at < 0) return 1;
+  const age = animTime - at;
+  if (age >= 0.2) return 1;
+  return 0.35 + 0.65 * Math.sin((age / 0.2) * Math.PI * 0.5);
+}
+function blastScale(p) {
+  if (p < 0.16) return 0.15 + (p / 0.16) * 1.3;
+  if (p < 0.34) return 1.45 - ((p - 0.16) / 0.18) * 0.45;
+  return 1;
+}
+function present(i) {
+  const [x, z] = cellXZ(i);
+  const p = explosionAt[i] >= 0 ? animTime - explosionAt[i] : -1;
+  const blowing = p >= 0;
+  const hidden = !revealed[i] && !blowing;
+  const dip = pressAt[i] >= 0 && animTime - pressAt[i] < 0.12 ? Math.sin(((animTime - pressAt[i]) / 0.12) * Math.PI) * 0.055 : 0;
+  const capY = tileBase + slabHeight + lift[i] * 0.09 - dip;
+  stamp(pickMesh, i, x, tileBase + 0.36, z, 1);
+  stamp(slabMesh, i, x, tileBase, z, revealed[i] || blowing ? 1 : 0.92);
+  if (blowing) {
+    const fly = Math.min(p, 1.1);
+    stamp(capMesh, i, x + (hash01(i * 5 + 1) - 0.5) * fly * 1.5, capY + fly * 1.8, z + (hash01(i * 5 + 2) - 0.5) * fly * 1.5, Math.max(0.02, 1 - fly * 0.7), fly * 2.2, fly * 0.6, 0);
+  } else if (hidden) stamp(capMesh, i, x, capY, z, 1);
+  else stamp(capMesh, i, x, tileBase, z, 0);
+  for (let n = 0; n < 8; n++) {
+    if (!hidden && !blowing && !mines.has(i) && numbers[i] === n + 1) {
+      const age = openedAt[i] < 0 ? 1 : animTime - openedAt[i];
+      const scale = age >= 0.18 ? 1 : Math.sin((age / 0.18) * Math.PI * 0.5);
+      stamp(digitMesh[n], i, x, tileBase + slabHeight + 0.03, z, scale);
+    } else stamp(digitMesh[n], i, 0, -20, 0, 0);
+  }
+  if (blowing) {
+    const hop = p < 0.42 ? Math.sin((Math.min(p, 0.42) / 0.42) * Math.PI) * 0.3 : 0;
+    stamp(mineMesh, i, x, tileBase + slabHeight + 0.2 + hop, z, blastScale(p), 0, p * 2.4, 0);
+  } else stamp(mineMesh, i, 0, -20, 0, 0);
+  const crown = capY + capHeight - 0.01;
+  if (flags[i] && !blowing) {
+    const scale = popIn(flagAt[i]);
+    stamp(flagPole, i, x, crown, z, scale);
+    stamp(flagCloth, i, x, crown, z, scale);
+    stamp(flagBall, i, x, crown, z, scale);
+    const wrong = showMines && !mines.has(i);
+    flagCloth.setColorAt(i, FLAG_RED);
+    if (wrong) {
+      stamp(crossA, i, x, crown, z, 1);
+      stamp(crossB, i, x, crown, z, 1);
+    } else {
+      stamp(crossA, i, 0, -20, 0, 0);
+      stamp(crossB, i, 0, -20, 0, 0);
+    }
+  } else {
+    stamp(flagPole, i, 0, -20, 0, 0);
+    stamp(flagCloth, i, 0, -20, 0, 0);
+    stamp(flagBall, i, 0, -20, 0, 0);
+    stamp(crossA, i, 0, -20, 0, 0);
+    stamp(crossB, i, 0, -20, 0, 0);
+  }
+  if (questions[i] && hidden && !flags[i]) {
+    stamp(questionDisc, i, x, crown, z, 1);
+    stamp(questionFace, i, x, crown + 0.1, z, 1);
+  } else {
+    stamp(questionDisc, i, 0, -20, 0, 0);
+    stamp(questionFace, i, 0, -20, 0, 0);
+  }
+}
+function presentAll(dt) {
+  for (let i = 0; i < cells; i++) {
+    const target = i === hovered ? 1 : 0;
+    lift[i] = dt ? THREE.MathUtils.damp(lift[i], target, 16, dt) : target ? lift[i] : 0;
+    if (lift[i] < 0.004) lift[i] = 0;
+    present(i);
+  }
+  for (const mesh of instanced) mesh.instanceMatrix.needsUpdate = true;
+  if (flagCloth.instanceColor) flagCloth.instanceColor.needsUpdate = true;
+}
+function updateHoverColor() {
+  if (hovered === lastHover) return;
+  if (lastHover >= 0 && lastHover < cells) capMesh.setColorAt(lastHover, capColor[lastHover]);
+  if (hovered >= 0) capMesh.setColorAt(hovered, capColor[hovered].clone().lerp(new THREE.Color('#ffffff'), 0.38));
+  if (capMesh.instanceColor) capMesh.instanceColor.needsUpdate = true;
+  lastHover = hovered;
+}
+
+function clearRoundArrays() {
+  revealed.fill(0); flags.fill(0); questions.fill(0); numbers.fill(0); lift.fill(0);
+  explosionAt.fill(-1); flagAt.fill(-1); openedAt.fill(-1); pressAt.fill(-1);
+  lastHover = -1;
+}
+function resetSparks() {
+  const pos = sparkGeo.attributes.position.array;
+  for (let i = 0; i < sparkPool.length; i++) {
+    sparkPool[i].used = false;
+    sparkPool[i].born = false;
+    sparkPool[i].life = 0;
+    pos[i * 3 + 1] = -40;
+  }
+  sparkGeo.attributes.position.needsUpdate = true;
+}
+function spawnBurst(x, z, at, amount, salt) {
+  let made = 0;
+  for (const spark of sparkPool) {
+    if (spark.used) continue;
+    spark.used = true;
+    spark.born = false;
+    spark.at = at;
+    spark.life = 0;
+    spark.max = 0.65 + hash01(salt + made * 3) * 0.4;
+    spark.x = x; spark.y = tileBase + 0.4; spark.z = z;
+    const angle = hash01(salt + made * 17) * Math.PI * 2;
+    const out = 0.7 + hash01(salt + made * 13) * 2.4;
+    spark.vx = Math.cos(angle) * out;
+    spark.vz = Math.sin(angle) * out;
+    spark.vy = 2.4 + hash01(salt + made * 29) * 3.6;
+    const hue = [PALETTE.red, PALETTE.orange, PALETTE.yellow, PALETTE.foreground][made % 4];
+    spark.color.copy(ink(hue, '#ffffff', PALETTE.mode === 'dark' ? 0.18 : 0.05));
+    made++;
+    if (made >= amount) break;
+  }
+}
+function layout() {
+  rebuildPlinth();
+  for (const mesh of instanced) mesh.count = cells;
+  applyTheme();
+  presentAll(0);
+  pickMesh.boundingSphere = null;
+  pickMesh.computeBoundingSphere();
+  resized();
+}
+function syncChrome() {
+  $('mode-dig').classList.toggle('on', tool === 'dig');
+  $('mode-flag').classList.toggle('on', tool === 'flag');
+  $('mode-question').classList.toggle('on', tool === 'question');
+  $('mode-dig').setAttribute('aria-pressed', tool === 'dig');
+  $('mode-flag').setAttribute('aria-pressed', tool === 'flag');
+  $('mode-question').setAttribute('aria-pressed', tool === 'question');
+  $('tool-hint').textContent = tool === 'flag' ? 'Flag is on — click Flag again to dig'
+    : tool === 'question' ? '? is on — click ? again to dig' : '';
+  for (const button of document.querySelectorAll('[data-start], [data-level]')) {
+    const id = button.dataset.start || button.dataset.level;
+    button.classList.toggle('on', id === difficulty);
+  }
+  $('best-name').textContent = 'BEST · ' + LEVELS[difficulty].label.toUpperCase();
+  syncFlags();
+}
+function syncFlags() {
+  const left = mineCount - flagsPlaced();
+  const el = $('flags');
+  el.textContent = String(left);
+  el.classList.toggle('zero', left === 0);
+  el.classList.toggle('over', left < 0);
+}
+
+function layMines(safe) {
+  // The clicked cell and every neighbor are kept clear, so the first dig is a zero and opens.
+  const banned = new Set([safe, ...neighbors(safe)]);
+  const pool = [];
+  for (let i = 0; i < cells; i++) if (!banned.has(i)) pool.push(i);
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    const swap = pool[i]; pool[i] = pool[j]; pool[j] = swap;
+  }
+  mines = new Set(pool.slice(0, mineCount));
+  numbers.fill(0);
+  for (const mine of mines) for (const n of neighbors(mine)) if (!mines.has(n)) numbers[n]++;
+  laid = true;
+}
+function flood(start) {
+  const stack = [start];
+  let opened = 0;
+  while (stack.length) {
+    const cur = stack.pop();
+    if (revealed[cur] || flags[cur] || mines.has(cur)) continue;
+    revealed[cur] = 1;
+    questions[cur] = 0;
+    openedAt[cur] = animTime;
+    opened++;
+    if (numbers[cur] === 0) for (const n of neighbors(cur)) stack.push(n);
+  }
+  return opened;
+}
+function cleared() {
+  return laid && countRevealed() >= cells - mineCount;
+}
+function deny() { noise(0.045, 0.05, 480); }
+function popSound(opened) {
+  sound(opened > 6 ? 700 : 480, 0.055, 'triangle', opened > 6 ? 960 : 680, 0.045);
+}
+function boom(i) {
+  timerOn = false;
+  showMines = true;
+  flags[i] = 0;
+  questions[i] = 0;
+  const list = [];
+  for (const mine of mines) if (mine === i || !flags[mine]) list.push(mine);
+  list.sort((a, b) => dist2(a, i) - dist2(b, i));
+  bursts = [];
+  list.forEach((mine, n) => {
+    const [x, z] = cellXZ(mine);
+    const at = animTime + (mine === i ? 0 : 0.05 + Math.sqrt(dist2(mine, i)) * 0.05);
+    explosionAt[mine] = at;
+    bursts.push({ at, x, z, lead: mine === i, soft: n > 0 && n % 7 === 0, sounded: mine === i });
+    spawnBurst(x, z, at, mine === i ? 46 : 4, mine * 19 + 3);
+    if (n < rings.length) {
+      rings[n].position.set(x, tileBase, z);
+      rings[n].userData.at = at;
+      rings[n].material.color.set(n % 2 ? PALETTE.yellow : PALETTE.orange);
+    }
+  });
+  shake = 0.62;
+  noise(0.52, 0.34, 340);
+  sound(76, 0.4, 'sawtooth', 34, 0.09);
+  if (!FIXED_SEED) saved.remove('state');
+  endRound(false, { title: 'BOOM', detail: `A mine went off at ${formatScore(score)}` });
+}
+function win() {
+  timerOn = false;
+  for (let i = 0; i < cells; i++) if (mines.has(i)) {
+    flags[i] = 1;
+    questions[i] = 0;
+    flagAt[i] = animTime + (i % 6) * 0.025;
+  }
+  for (let k = 0; k < 10; k++) {
+    const index = Math.floor(hash01(k * 23 + 5) * cells);
+    const [x, z] = cellXZ(index);
+    spawnBurst(x, z, animTime + k * 0.045, 16, 900 + k * 11);
+  }
+  tune = [523, 659, 784, 1046].map((freq, n) => ({ at: animTime + n * 0.11, freq, played: false }));
+  shake = 0.16;
+  if (!FIXED_SEED) saved.remove('state');
+  // A seeded run must not replace a real record. 0 can never be beaten, since a clear takes time.
+  best = FIXED_SEED ? 0 : bests[difficulty];
+  endRound(true, { title: 'CLEAR', detail: `Cleared in ${formatScore(score)}` });
+  if (!FIXED_SEED) {
+    bests[difficulty] = best;
+    saved.set('bests', bests);
+    $('best').textContent = best == null ? '—' : formatScore(best);
+  }
+}
+function chord(i) {
+  const near = neighbors(i);
+  let flagged = 0;
+  for (const n of near) if (flags[n]) flagged++;
+  if (flagged !== numbers[i]) { deny(); return; }
+  let hit = -1, opened = 0;
+  for (const n of near) {
+    if (flags[n] || revealed[n]) continue;
+    if (mines.has(n)) hit = n;
+    else opened += flood(n);
+  }
+  if (opened) popSound(opened);
+  if (hit >= 0) boom(hit);
+  else if (cleared()) win();
+  else save();
+}
+function dig(i) {
+  pressAt[i] = animTime;
+  if (flags[i]) { deny(); return; }
+  if (revealed[i]) {
+    if (numbers[i] > 0) chord(i);
+    return;
+  }
+  if (!timerOn) timerOn = true;
+  if (!laid) layMines(i);
+  if (mines.has(i)) { boom(i); return; }
+  const opened = flood(i);
+  if (opened) popSound(opened);
+  if (cleared()) win();
+  else save();
+}
+function markFlag(i) {
+  if (revealed[i]) { deny(); return; }
+  pressAt[i] = animTime;
+  if (!timerOn) timerOn = true;
+  if (flags[i]) {
+    flags[i] = 0;
+    flagAt[i] = -1;
+    sound(300, 0.05, 'square', 170, 0.04);
+  } else {
+    flags[i] = 1;
+    questions[i] = 0;
+    flagAt[i] = animTime;
+    sound(860, 0.06, 'square', 520, 0.045);
+  }
+  save();
+}
+function markQuestion(i) {
+  if (revealed[i]) { deny(); return; }
+  pressAt[i] = animTime;
+  if (!timerOn) timerOn = true;
+  if (flags[i]) { flags[i] = 0; questions[i] = 1; }
+  else questions[i] = questions[i] ? 0 : 1;
+  sound(510, 0.07, 'sine', 760, 0.04);
+  save();
+}
+function act(i) {
+  if (tool === 'flag') markFlag(i);
+  else if (tool === 'question') markQuestion(i);
+  else dig(i);
+}
+
+function save() {
+  if (FIXED_SEED || state !== 'playing') return;
+  saved.set('state', {
+    difficulty, themeId, tool, elapsed, timerOn, laid,
+    mines: laid ? [...mines] : [],
+    revealed: Array.from(revealed.subarray(0, cells)),
+    flags: Array.from(flags.subarray(0, cells)),
+    questions: Array.from(questions.subarray(0, cells)),
+  });
+}
+function validSave(data) {
+  if (!data || typeof data !== 'object' || !LEVELS[data.difficulty]) return false;
+  const level = LEVELS[data.difficulty];
+  const n = level.cols * level.rows;
+  const bits = arr => Array.isArray(arr) && arr.length === n && arr.every(v => v === 0 || v === 1);
+  if (!bits(data.revealed) || !bits(data.flags) || !bits(data.questions)) return false;
+  if (typeof data.elapsed !== 'number' || !Number.isFinite(data.elapsed) || data.elapsed < 0 || data.elapsed > 86400) return false;
+  if (data.tool !== 'dig' && data.tool !== 'flag' && data.tool !== 'question') return false;
+  if (data.laid) {
+    if (!Array.isArray(data.mines) || data.mines.length !== level.mines) return false;
+    const seen = new Set();
+    for (const index of data.mines) {
+      if ((index | 0) !== index || index < 0 || index >= n || seen.has(index)) return false;
+      seen.add(index);
+    }
+  }
+  return true;
+}
+function freshDeal() {
+  const level = LEVELS[difficulty];
+  cols = level.cols; rows = level.rows; mineCount = level.mines; cells = cols * rows;
+  clearRoundArrays();
+  mines = new Set();
+  laid = false; timerOn = false; elapsed = 0; score = 0; showMines = false;
+  bursts = []; tune = [];
+  resetSparks();
+  for (const ring of rings) { ring.visible = false; ring.userData.at = -1; }
+  flashLight.intensity = 0;
+  mineMesh.material.emissiveIntensity = 0.04;
+  best = bests[difficulty];
+  $('best').textContent = best == null ? '—' : formatScore(best);
+  layout();
+  syncChrome();
+  roundDirty = true;
+}
+function restore(data) {
+  difficulty = data.difficulty;
+  if (THEMES.some(theme => theme.id === data.themeId)) themeId = data.themeId;
+  tool = data.tool;
+  const level = LEVELS[difficulty];
+  cols = level.cols; rows = level.rows; mineCount = level.mines; cells = cols * rows;
+  clearRoundArrays();
+  elapsed = data.elapsed;
+  score = Math.floor(elapsed);
+  timerOn = !!data.timerOn;
+  laid = !!data.laid;
+  showMines = false;
+  if (laid) {
+    mines = new Set(data.mines);
+    for (const mine of mines) for (const n of neighbors(mine)) if (!mines.has(n)) numbers[n]++;
+  }
+  for (let i = 0; i < cells; i++) {
+    revealed[i] = data.revealed[i] ? 1 : 0;
+    flags[i] = data.flags[i] ? 1 : 0;
+    questions[i] = data.questions[i] ? 1 : 0;
+  }
+  layout();
+  syncChrome();
+}
+function chooseLevel(id) {
+  if (state === 'help' || !LEVELS[id]) return;
+  difficulty = id;
+  if (!FIXED_SEED) { saved.set('difficulty', id); saved.remove('state'); }
+  startRound();
+}
+function chooseTool(next) {
+  if (state === 'help') return;
+  tool = next !== 'dig' && tool === next ? 'dig' : next;
+  syncChrome();
+  if (state === 'playing') save();
+}
+// Keys always land on that tool. A second F stays on Flag; a second D stays on Dig.
+function setTool(next) {
+  if (state === 'help' || tool === next) return;
+  tool = next;
+  syncChrome();
+  if (state === 'playing') save();
+}
+function screenInput(code) {
+  if (code === 'KeyF') { setTool('flag'); return true; }
+  if (code === 'KeyD') { setTool('dig'); return true; }
+  return false;
+}
+function chooseTheme(id) {
+  if (state === 'help' || !THEMES.some(theme => theme.id === id)) return;
+  themeId = id;
+  applyTheme();
+  presentAll(0);
+  syncChrome();
+  if (!FIXED_SEED) {
+    saved.set('theme', themeId);
+    if (state === 'playing') save();
+  }
+}
+function cellUnderPointer() {
+  const hit = pick([pickMesh]);
+  if (!hit || hit.instanceId == null || hit.instanceId >= cells) return -1;
+  return hit.instanceId;
+}
+function trackPointer(event) {
+  pointer.set(event.clientX / innerWidth * 2 - 1, -(event.clientY / innerHeight) * 2 + 1);
+  pointerLive = true;
+}
+
+function build() {
+  scene.fog.near = 70;
+  scene.fog.far = 210;
+  camera.far = 400;
+  camera.updateProjectionMatrix();
+  Object.assign(sun.shadow.camera, { left: -28, right: 28, top: 22, bottom: -22, near: 1, far: 80 });
+  sun.shadow.bias = -0.0006;
+  sun.shadow.camera.updateProjectionMatrix();
+  const rimLight = new THREE.DirectionalLight(PALETTE.accent, PALETTE.mode === 'light' ? 0.35 : 0.55);
+  rimLight.position.set(-8, 9, -12);
+  scene.add(rimLight);
+
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(140, 140), new THREE.MeshBasicMaterial({ color: PALETTE.background }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.04;
+  scene.add(ground);
+  const shadows = new THREE.Mesh(ground.geometry, new THREE.ShadowMaterial({ opacity: 0.28 }));
+  shadows.rotation.x = -Math.PI / 2;
+  shadows.position.y = -0.02;
+  shadows.receiveShadow = true;
+  board.add(shadows);
+
+  feltCanvas = document.createElement('canvas');
+  feltCanvas.width = feltCanvas.height = 256;
+  feltTex = new THREE.CanvasTexture(feltCanvas);
+  feltTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const feltMat = new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.92, metalness: 0.02 });
+  felt = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), feltMat);
+  felt.rotation.x = -Math.PI / 2;
+  felt.receiveShadow = true;
+  board.add(felt);
+  mat = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ color: PALETTE.muted, roughness: 0.8 }));
+  mat.rotation.x = -Math.PI / 2;
+  mat.receiveShadow = true;
+  board.add(mat);
+  plinth = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: PALETTE.green, roughness: 0.48, metalness: 0.08, side: THREE.DoubleSide }));
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
+  board.add(plinth);
+  rim = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: PALETTE.orange, roughness: 0.38, metalness: 0.14, side: THREE.DoubleSide }));
+  rim.castShadow = true;
+  rim.receiveShadow = true;
+  board.add(rim);
+  const rivetGeo = new THREE.SphereGeometry(0.11, 16, 12);
+  const rivetMat = new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.35, metalness: 0.4 });
+  rivets = [];
+  for (let i = 0; i < 4; i++) {
+    const rivet = new THREE.Mesh(rivetGeo, rivetMat);
+    rivet.castShadow = true;
+    board.add(rivet);
+    rivets.push(rivet);
+  }
+
+  const capGeo = makePrism(0.88, 0.88, 0.2, 0.16);
+  const slabGeo = makePrism(0.74, 0.74, 0.08, 0.12);
+  capHeight = capGeo.boundingBox.max.y;
+  slabHeight = slabGeo.boundingBox.max.y;
+  const face = new THREE.PlaneGeometry(0.6, 0.6);
+  face.rotateX(-Math.PI / 2);
+  const pickMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+  pickMesh = makeInstances(new THREE.BoxGeometry(0.9, 0.85, 0.9), pickMat);
+  pickMesh.castShadow = false;
+  slabMesh = makeInstances(slabGeo, new THREE.MeshStandardMaterial({ color: PALETTE.background, roughness: 0.82 }));
+  capMesh = makeInstances(capGeo, new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.4, metalness: 0.05 }));
+  digitMesh = [];
+  for (let n = 1; n <= 8; n++) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mesh = makeInstances(face, new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+    mesh.castShadow = false;
+    digitMesh.push(mesh);
+  }
+  const pole = new THREE.CylinderGeometry(0.05, 0.07, FLAG_LEN, 8);
+  pole.applyMatrix4(flagBasis());
+  pole.translate(FLAG_BASE.x, FLAG_BASE.y + Math.sin(FLAG_LEAN) * FLAG_LEN / 2, FLAG_BASE.z - Math.cos(FLAG_LEAN) * FLAG_LEN / 2);
+  const ball = new THREE.SphereGeometry(0.09, 14, 12);
+  ball.translate(FLAG_BASE.x, FLAG_BASE.y + Math.sin(FLAG_LEAN) * (FLAG_LEN + 0.02), FLAG_BASE.z - Math.cos(FLAG_LEAN) * (FLAG_LEN + 0.02));
+  flagPole = makeInstances(pole, new THREE.MeshStandardMaterial({ color: PALETTE.foreground, roughness: 0.45 }));
+  flagCloth = makeInstances(pennantGeometry(), new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide }));
+  flagBall = makeInstances(ball, new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.32, metalness: 0.2 }));
+  mineMesh = makeInstances(mineGeometry(), new THREE.MeshStandardMaterial({ color: PALETTE.foreground, metalness: 0.72, roughness: 0.28, emissive: PALETTE.red, emissiveIntensity: 0.04 }));
+  const disc = new THREE.CylinderGeometry(0.32, 0.32, 0.09, 22);
+  disc.translate(0, 0.05, 0);
+  questionCanvas = document.createElement('canvas');
+  questionCanvas.width = questionCanvas.height = 128;
+  questionTex = new THREE.CanvasTexture(questionCanvas);
+  questionTex.colorSpace = THREE.SRGBColorSpace;
+  const qFace = new THREE.PlaneGeometry(0.52, 0.52);
+  qFace.rotateX(-Math.PI / 2);
+  questionDisc = makeInstances(disc, new THREE.MeshStandardMaterial({ color: PALETTE.yellow, roughness: 0.45 }));
+  questionFace = makeInstances(qFace, new THREE.MeshBasicMaterial({ map: questionTex, transparent: true }));
+  questionFace.castShadow = false;
+  const barA = new THREE.BoxGeometry(0.56, 0.07, 0.09);
+  barA.translate(0, 0.8, 0);
+  barA.rotateY(Math.PI / 4);
+  const barB = new THREE.BoxGeometry(0.56, 0.07, 0.09);
+  barB.translate(0, 0.8, 0);
+  barB.rotateY(-Math.PI / 4);
+  const crossMat = new THREE.MeshBasicMaterial({ color: PALETTE.red });
+  crossA = makeInstances(barA, crossMat);
+  crossB = makeInstances(barB, crossMat);
+
+  const ringGeo = new THREE.RingGeometry(0.12, 0.42, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  rings = [];
+  for (let i = 0; i < 8; i++) {
+    const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: PALETTE.orange, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    ring.visible = false;
+    ring.userData.at = -1;
+    board.add(ring);
+    rings.push(ring);
+  }
+  flashLight = new THREE.PointLight(PALETTE.orange, 0, 0, 0);
+  board.add(flashLight);
+
+  const DUST = 70;
+  dustBase = new Float32Array(DUST);
+  const dustPos = new Float32Array(DUST * 3);
+  for (let i = 0; i < DUST; i++) {
+    dustPos[i * 3] = (hash01(i + 11) - 0.5) * 34;
+    dustBase[i] = 1.4 + hash01(i + 29) * 3.4;
+    dustPos[i * 3 + 1] = dustBase[i];
+    dustPos[i * 3 + 2] = (hash01(i + 47) - 0.5) * 22;
+  }
+  dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  board.add(new THREE.Points(dustGeo, new THREE.PointsMaterial({ color: PALETTE.foreground, size: 0.05, transparent: true, opacity: 0.32, depthWrite: false })));
+
+  sparkGeo = new THREE.BufferGeometry();
+  const sparkPos = new Float32Array(SPARKS * 3);
+  const sparkCol = new Float32Array(SPARKS * 3);
+  for (let i = 0; i < SPARKS; i++) {
+    sparkPos[i * 3 + 1] = -40;
+    sparkPool.push({ used: false, born: false, at: 0, life: 0, max: 0, x: 0, y: -40, z: 0, vx: 0, vy: 0, vz: 0, color: new THREE.Color() });
+  }
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  sparkGeo.setAttribute('color', new THREE.BufferAttribute(sparkCol, 3));
+  board.add(new THREE.Points(sparkGeo, new THREE.PointsMaterial({ size: 14, sizeAttenuation: false, vertexColors: true, transparent: true, depthWrite: false })));
+
+  if (PALETTE.mode === 'dark') {
+    composer = new THREE.EffectComposer(renderer);
+    composer.addPass(new THREE.RenderPass(scene, camera));
+    composer.addPass(new THREE.UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.16, 0.36, 0.88));
+    composer.addPass(new THREE.OutputPass());
+  }
+
+  const holder = $('themes');
+  for (const theme of THEMES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'swatch';
+    button.dataset.theme = theme.id;
+    button.title = theme.name;
+    button.addEventListener('click', () => chooseTheme(theme.id));
+    holder.appendChild(button);
+  }
+  $('mode-dig').addEventListener('click', () => chooseTool('dig'));
+  $('mode-flag').addEventListener('click', () => chooseTool('flag'));
+  $('mode-question').addEventListener('click', () => chooseTool('question'));
+  $('fresh').addEventListener('click', () => {
+    if (state === 'help') return;
+    if (!FIXED_SEED) saved.remove('state');
+    startRound();
+  });
+  $('resume').addEventListener('click', () => { if (state === 'paused') show('playing'); });
+  $('leave').addEventListener('click', () => { if (state === 'paused' && history.length > 1) history.back(); });
+  for (const button of document.querySelectorAll('[data-start], [data-level]')) {
+    button.addEventListener('click', () => chooseLevel(button.dataset.start || button.dataset.level));
+  }
+  renderer.domElement.addEventListener('pointerdown', trackPointer);
+  renderer.domElement.addEventListener('pointermove', trackPointer);
+}
+
+// Leave the band under the HUD, plus a margin, so the tray is never covered or clipped.
+function frameBounds() {
+  const hudBottom = $('hud').getBoundingClientRect().bottom;
+  const topInset = Math.min(innerHeight * 0.4, Math.max(hudBottom + 16, 52));
+  const bottomInset = Math.max(36, innerHeight * 0.07);
+  const sideInset = Math.max(18, innerWidth * 0.025);
+  let top = 1 - (topInset / Math.max(innerHeight, 1)) * 2;
+  const bottom = -1 + (bottomInset / Math.max(innerHeight, 1)) * 2;
+  const x = Math.min(0.94, 1 - (sideInset / Math.max(innerWidth, 1)) * 2);
+  if (top < bottom + 0.35) top = bottom + 0.35;
+  return { x, top: Math.min(top, 0.96), bottom };
+}
+// World-space corners of the tray, plus the flag tops. Falls back to the cell field
+// before the meshes exist.
+function trayCorners() {
+  const pts = [];
+  const pushBox = mesh => {
+    const box = mesh && mesh.geometry && mesh.geometry.boundingBox;
+    if (!box) return false;
+    for (const x of [box.min.x, box.max.x]) {
+      for (const y of [box.min.y, box.max.y]) {
+        for (const z of [box.min.z, box.max.z]) pts.push(new THREE.Vector3(x, y, z).applyMatrix4(mesh.matrixWorld));
+      }
+    }
+    return true;
+  };
+  board.updateWorldMatrix(true, true);
+  const got = pushBox(plinth) | pushBox(rim);
+  const topY = tileBase + slabHeight + capHeight + 0.95;
+  if (!got) {
+    const halfW = cols / 2 + 1.2;
+    const halfD = rows / 2 + 1.2;
+    for (const x of [-halfW, halfW]) {
+      for (const y of [0, topY]) {
+        for (const z of [-halfD, halfD]) pts.push(new THREE.Vector3(x, y, z).applyMatrix4(board.matrixWorld));
+      }
+    }
+  } else {
+    for (const x of [-(cols / 2 + 0.6), cols / 2 + 0.6]) {
+      for (const z of [-(rows / 2 + 0.6), rows / 2 + 0.6]) pts.push(new THREE.Vector3(x, topY, z).applyMatrix4(board.matrixWorld));
+    }
+  }
+  return pts;
+}
+function resized() {
+  // 42° tips the field toward the screen. The camera sits 48° above the table,
+  // which is 90° minus that pitch, so the lens is square to the face.
+  // Pitching around the middle sinks the near end through the floor, which hides it, so
+  // lift the whole tray until its lowest corner clears the ground.
+  const BOARD_PITCH = 42 * Math.PI / 180;
+  const VIEW_TILT = 48 * Math.PI / 180;
+  const FLOOR = 0.15;
+  board.rotation.x = BOARD_PITCH;
+  board.position.y = 0;
+  board.updateWorldMatrix(true, true);
+  let minY = 0;
+  for (const p of trayCorners()) minY = Math.min(minY, p.y);
+  board.position.y = FLOOR - minY;
+  board.updateWorldMatrix(true, true);
+  const pts = trayCorners();
+  const center = fitPoints(pts, VIEW_TILT, frameBounds());
+  const eye = camera.position.distanceTo(center);
+  scene.fog.near = eye + Math.hypot(cols, rows) * 0.55 + 8;
+  scene.fog.far = scene.fog.near + 110;
+  if (composer) composer.setSize(innerWidth, innerHeight);
+  // +x must land to the right on screen, and -z (row 0) toward the top. The cursor keys use that.
+  const origin = new THREE.Vector3(0, 0, 0).project(camera);
+  const east = new THREE.Vector3(1, 0, 0).project(camera);
+  const north = new THREE.Vector3(0, 0, -1).project(camera);
+  const right = east.x > origin.x + 0.01;
+  const up = north.y > origin.y + 0.01;
+  window.__frame = { right, up };
+  if (!right || !up) console.error('minesweeper: cursor axes do not match the screen', window.__frame);
+}
+
+function reset() {
+  if (!booted) {
+    booted = true;
+    if (!FIXED_SEED) {
+      const data = saved.get('state', null);
+      if (validSave(data)) {
+        restore(data);
+        show('playing');
+        return;
+      }
+    }
+  }
+  freshDeal();
+}
+
+function update(dt) {
+  if (roundDirty) { roundDirty = false; save(); }
+  if (timerOn) {
+    const before = score;
+    elapsed += dt;
+    score = Math.floor(elapsed);
+    if (score !== before) {
+      $('score').classList.add('tick');
+      if (score > 0) sound(700, 0.012, 'sine', 700, 0.012);
+      save();
+    }
+  }
+  if (wasPressed('flag')) setTool('flag');
+  if (wasPressed('dig')) setTool('dig');
+  const left = wasClicked(0), right = wasClicked(2), mid = wasClicked(1);
+  if (!left && !right && !mid) return;
+  const index = cellUnderPointer();
+  if (index < 0) return;
+  // Both buttons, or the middle button, chord an open number and open a covered tile.
+  if (mid || (left && right)) {
+    if (revealed[index] && numbers[index] > 0) chord(index);
+    else if (!revealed[index]) dig(index);
+    return;
+  }
+  if (right) { markFlag(index); return; }
+  act(index);
+}
+
+function draw(dt) {
+  animTime += dt;
+  if (score === Math.floor(elapsed) && animTime % 1 > 0.12) $('score').classList.remove('tick');
+  hovered = state === 'playing' && pointerLive ? cellUnderPointer() : -1;
+  updateHoverColor();
+  presentAll(dt);
+  const pos = sparkGeo.attributes.position.array;
+  const col = sparkGeo.attributes.color.array;
+  for (let i = 0; i < sparkPool.length; i++) {
+    const spark = sparkPool[i];
+    if (!spark.used) { pos[i * 3 + 1] = -40; continue; }
+    if (!spark.born) {
+      if (animTime < spark.at) { pos[i * 3 + 1] = -40; continue; }
+      spark.born = true;
+      spark.life = spark.max;
+      col[i * 3] = spark.color.r; col[i * 3 + 1] = spark.color.g; col[i * 3 + 2] = spark.color.b;
+      sparkGeo.attributes.color.needsUpdate = true;
+    }
+    if (spark.life <= 0) { pos[i * 3 + 1] = -40; continue; }
+    spark.life -= dt;
+    spark.vy -= 8 * dt;
+    spark.x += spark.vx * dt;
+    spark.y += spark.vy * dt;
+    spark.z += spark.vz * dt;
+    if (spark.y < tileBase && spark.vy < 0) spark.life = 0;
+    pos[i * 3] = spark.x; pos[i * 3 + 1] = spark.y; pos[i * 3 + 2] = spark.z;
+  }
+  sparkGeo.attributes.position.needsUpdate = true;
+  let glowing = false;
+  for (const burst of bursts) {
+    const age = animTime - burst.at;
+    if (!burst.sounded && age >= 0) {
+      burst.sounded = true;
+      if (burst.soft) noise(0.1, 0.07, 980);
+      shake = Math.max(shake, burst.lead ? 0.5 : 0.12);
+    }
+    if (age >= 0 && age < 0.3) glowing = true;
+  }
+  mineMesh.material.emissiveIntensity = glowing ? 0.85 : 0.04;
+  let flash = null, flashAge = 1;
+  for (const burst of bursts) {
+    const age = animTime - burst.at;
+    if (age >= 0 && age < 0.26 && age < flashAge) { flashAge = age; flash = burst; }
+  }
+  if (flash) {
+    flashLight.position.set(flash.x, tileBase + 0.8, flash.z);
+    flashLight.intensity = (1 - flashAge / 0.26) * 48;
+  } else flashLight.intensity = 0;
+  for (const ring of rings) {
+    const at = ring.userData.at;
+    if (at < 0) continue;
+    const age = animTime - at;
+    if (age < 0 || age > 0.95) { ring.visible = false; if (age > 0.95) ring.userData.at = -1; continue; }
+    ring.visible = true;
+    const scale = 0.4 + age * 5.2;
+    ring.scale.set(scale, scale, scale);
+    ring.material.opacity = (1 - age / 0.95) * 0.9;
+    ring.position.y = tileBase + 0.12;
+  }
+  for (const note of tune) {
+    if (note.played || animTime < note.at) continue;
+    note.played = true;
+    sound(note.freq, 0.16, 'triangle', note.freq, 0.06);
+  }
+  const dust = dustGeo.attributes.position.array;
+  for (let i = 0; i < dustBase.length; i++) dust[i * 3 + 1] = dustBase[i] + Math.sin(animTime * 0.45 + i) * 0.16;
+  dustGeo.attributes.position.needsUpdate = true;
+  syncFlags();
+  renderer.domElement.style.cursor = hovered >= 0 ? 'pointer' : 'default';
+}
+
+// =============================================================================
+// THE FRAME, PART TWO: screens, rounds and the loop. Keep it.
+// =============================================================================
+$('best').textContent = best === null ? '—' : formatScore(best);
+
+function show(next) {
+  state = next;
+  for (const id of ['title', 'paused', 'over', 'help']) $(id).classList.toggle('show', id === next || (id === 'over' && next === 'won'));
+}
+
+function startRound() {
+  reset();
+  _stepPressed.clear();               // the key that started the round is not its first move
+  _stepClicks.clear();
+  show('playing');
+  sound(440, 0.12, 'square', 880);
+}
+
+function endRound(won, { title, detail } = {}) {
+  if (state !== 'playing') return;
+  // A first round that scored nothing sets no best worth cheering.
+  const isBest = BEST_IS === 'lower' ? won && (best === null || score < best) : score > (best ?? 0);
+  if (isBest) { best = score; saved.set('best', best); $('best').textContent = formatScore(best); }
+  $('over-title').textContent = title ?? (won ? 'YOU WIN' : 'GAME OVER');
+  $('over-detail').textContent = detail ?? `Score ${formatScore(score)}`;
+  $('over-best').textContent = isBest ? 'New best!' : '';
+  show(won ? 'won' : 'over');
+}
+
+for (const line of document.querySelectorAll('.leave')) line.hidden = history.length <= 1;
+
+// The loop: keys → fixed-step simulation → draw → render. Game rules never run in draw.
+const STEP = 1 / 120, _clock = new THREE.Clock();
+let _accumulator = 0;
+
+function frame() {
+  const dt = Math.min(_clock.getDelta(), 0.1);       // a hidden window must not leap ahead
+
+  if (wasPressed('mute')) { _muted = !_muted; saved.set('muted', _muted); }
+  if (state === 'help') {
+    if (_pressed.size) show(_helpFrom);
+  } else if (wasPressed('help') && state !== 'playing') {
+    _helpFrom = state;
+    show('help');
+  } else if ((state === 'title' || state === 'over' || state === 'won') && wasPressed('pause') && history.length > 1) {
+    history.back();                                      // back to Game Vibes, which opened the game
+  } else if (state === 'title' || state === 'over' || state === 'won') {
+    const kept = typeof screenInput === 'function' && [..._pressed].some(code => screenInput(code));
+    if (!kept && (wasPressed('action') || wasClicked(0))) startRound();
+  } else if (state === 'paused') {
+    if (wasPressed('pause')) show('playing');
+    else if (wasPressed('leave') && history.length > 1) history.back();   // back to Game Vibes, mid-round
+  } else if (wasPressed('pause')) {
+    show('paused');
+  } else {
+    _accumulator += dt;
+    for (let steps = 0; _accumulator >= STEP && steps < 12 && state === 'playing'; steps++) {
+      _inStep = true;
+      update(STEP);
+      _inStep = false;
+      _stepPressed.clear();
+      _stepClicks.clear();
+      _accumulator -= STEP;
+    }
+  }
+  if (state !== 'playing') { _accumulator = 0; _stepPressed.clear(); _stepClicks.clear(); }
+  _pressed.clear();
+  _clicks.clear();
+
+  if (typeof draw === 'function') draw(dt, _accumulator / STEP);
+  $('score').textContent = formatScore(score);
+  shake = Math.max(0, shake - dt);
+  const shakeX = (Math.random() - 0.5) * shake, shakeY = (Math.random() - 0.5) * shake;
+  camera.position.x += shakeX;
+  camera.position.y += shakeY;
+  if (composer) composer.render(); else renderer.render(scene, camera);
+  camera.position.x -= shakeX;
+  camera.position.y -= shakeY;
+}
+
+build();
+if (typeof resized === 'function') resized();
+reset();
+renderer.setAnimationLoop(frame);
+</script>
+</body>
+</html>
